@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import os
+import random
 import time
 
 from uc_browser import BrowserMode, UCBrowser
@@ -113,12 +114,17 @@ def _devtools(endpoint: str, path: str, method: str = "GET"):
 LOAD_WAIT_S = 30
 
 
-#: Seconds into a bot check at which its box is clicked, for a source that
-#: asks for that (``bot_check_click``). Measured 2026-11-27: the box is there
-#: 3 to 5 s after the check's frame loads, and every click that passed was made
-#: 5 s or more after the check came up. The second is for a first press that
-#: was refused or came too early; a check that is still up after it is left.
-CHECK_CLICK_AT_S = (6, 24)
+#: When a bot check's box is clicked, for a source that asks for that
+#: (``bot_check_click``): the first press at a second into the check drawn
+#: from ``CHECK_CLICK_FIRST_S``, and one more this many seconds later
+#: (``CHECK_CLICK_AGAIN_AFTER_S``) if the check is still up, for a first press
+#: that was refused or came too early. A check still up after that is left.
+#: Measured 2026-11-27: the box is there 3 to 5 s after the check's frame
+#: loads. Every press this program made up to 2026-11-30 was at exactly 6 s
+#: and passed (four of four), so 6 is the floor; the range is there so that
+#: the press does not come on the same second every night.
+CHECK_CLICK_FIRST_S = (6, 10)
+CHECK_CLICK_AGAIN_AFTER_S = (15, 22)
 
 
 def check_clicker(uc_kwargs: dict, offset, report):
@@ -128,13 +134,17 @@ def check_clicker(uc_kwargs: dict, offset, report):
     window (a source's ``bot_check_click``). The press comes from the X
     server, not from the page (:mod:`native_pointer` says why and when it
     refuses). ``report(detail)`` is told of every press and every refusal;
-    neither ends the wait, which goes on reading the title either way.
+    neither ends the wait, which goes on reading the title either way. The
+    seconds at which it presses are drawn once, here, for this one wait.
     """
     from event_harvester.sources import native_pointer
     from event_harvester.sources.native_window import browser_pid, debug_port
 
+    first = random.randint(*CHECK_CLICK_FIRST_S)
+    again = first + random.randint(*CHECK_CLICK_AGAIN_AFTER_S)
+
     def on_check(seconds: int, title: str) -> None:
-        if seconds not in CHECK_CLICK_AT_S:
+        if seconds not in (first, again):
             return
         try:
             port = debug_port(uc_kwargs)

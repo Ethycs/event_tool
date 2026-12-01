@@ -28,6 +28,18 @@ these hold at the moment of the press:
 Nothing is mapped, raised or focused to make it possible: the desktop is the
 owner's, and a covered window is reported, not uncovered.
 
+**How the press is made · changed 2026-12-01.** The first version always did
+the same thing: jumped to 80 px from the point, slid to it in eight equal
+steps and pressed for 80 ms, on the same pixel. That passed every time it was
+used (the X test of 2026-11-27 and the harvest's four presses up to 11-30),
+so what follows fixed no failure; it was asked for so that the action does
+not repeat itself exactly.
+Now the pointer starts from wherever it is, travels a curved path that speeds
+up and slows down (:func:`_path`), lands on a point a few pixels off the
+measured one (:func:`_aim`), settles, and holds the button for a time that
+varies. None of it is drawn from a recording of a person: the shapes are the
+ordinary ones (a bent line, a smooth start and stop, a slight tremor).
+
 The X work runs in a child process. Xlib ends the process it is in on a lost
 connection, and this module is used inside a service that must outlive that.
 """
@@ -37,12 +49,18 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import json
+import math
+import random
 import subprocess
 import sys
 import time
 
 #: Seconds the child process may take before it is given up on.
 _CHILD_TIMEOUT_S = 20
+
+#: The press lands within this many pixels of the measured point, each way.
+#: The box measured on ``erobay`` is about 24 px square.
+_AIM_SPREAD_PX = 4
 
 
 class ClickRefused(RuntimeError):
@@ -168,8 +186,12 @@ class _X:
                 return chain
             chain.append(parent.value)
 
-    def under_pointer(self) -> int:
-        """The root's child the pointer is over: a top-level window or its frame."""
+    def pointer(self) -> tuple[int, int, int]:
+        """Where the pointer is, and the root's child it is over.
+
+        That child is a top-level window or the window manager's frame around
+        one.
+        """
         root, child = ctypes.c_ulong(), ctypes.c_ulong()
         ints = [ctypes.c_int() for _ in range(4)]
         mask = ctypes.c_uint()
@@ -177,7 +199,7 @@ class _X:
             self.display, self.root, ctypes.byref(root), ctypes.byref(child),
             *(ctypes.byref(i) for i in ints), ctypes.byref(mask),
         )
-        return child.value
+        return ints[0].value, ints[1].value, child.value
 
     def move(self, x: int, y: int) -> None:
         self.xtst.XTestFakeMotionEvent(self.display, -1, x, y, 0)
@@ -208,7 +230,58 @@ def _owner(x: _X, top: int) -> str:
     return f"window {top:#x}"
 
 
+def _aim(point: tuple[int, int], rng: random.Random) -> tuple[int, int]:
+    """A point near ``point``: mostly close, never more than the spread away."""
+
+    def near(value: int) -> int:
+        off = round(rng.gauss(0, _AIM_SPREAD_PX / 2.5))
+        return value + max(-_AIM_SPREAD_PX, min(_AIM_SPREAD_PX, off))
+
+    return near(point[0]), near(point[1])
+
+
+def _path(
+    start: tuple[int, int], end: tuple[int, int], rng: random.Random,
+) -> list[tuple[int, int, float]]:
+    """The pointer's way from ``start`` to ``end``: ``(x, y, pause before the next)``.
+
+    A curve bent to one side (a cubic Bézier whose two control points are
+    pushed off the straight line), travelled slowly at both ends and fast in
+    the middle, with a pixel of tremor on the way. Longer moves take longer.
+    The last point is ``end`` exactly: the press goes where it was aimed.
+    """
+    (x0, y0), (x3, y3) = start, end
+    distance = math.hypot(x3 - x0, y3 - y0)
+    if distance < 1:
+        return [(x3, y3, 0.0)]
+    duration = min(1.1, max(0.2, 0.18 + 0.0009 * distance + rng.uniform(-0.05, 0.12)))
+    steps = max(8, int(duration / 0.012))
+    # Unit vector across the line of travel, to bend the path with.
+    across_x, across_y = -(y3 - y0) / distance, (x3 - x0) / distance
+    bend = distance * rng.uniform(0.05, 0.18) * rng.choice((-1, 1))
+    first, second = rng.uniform(0.2, 0.4), rng.uniform(0.6, 0.85)
+    x1 = x0 + (x3 - x0) * first + across_x * bend
+    y1 = y0 + (y3 - y0) * first + across_y * bend
+    x2 = x0 + (x3 - x0) * second + across_x * bend * rng.uniform(0.2, 0.9)
+    y2 = y0 + (y3 - y0) * second + across_y * bend * rng.uniform(0.2, 0.9)
+
+    points: list[tuple[int, int, float]] = []
+    for step in range(1, steps + 1):
+        t = step / steps
+        s = t * t * (3 - 2 * t)  # slow, fast, slow
+        a, b, c, d = (1 - s) ** 3, 3 * (1 - s) ** 2 * s, 3 * (1 - s) * s * s, s ** 3
+        x = a * x0 + b * x1 + c * x2 + d * x3
+        y = a * y0 + b * y1 + c * y2 + d * y3
+        if step < steps - 1:
+            x, y = x + rng.gauss(0, 0.6), y + rng.gauss(0, 0.6)
+        else:
+            x, y = (x3, y3) if step == steps else (x, y)
+        points.append((round(x), round(y), duration / steps * rng.uniform(0.6, 1.4)))
+    return points
+
+
 def _click(pid: int, offset: tuple[int, int], expect_title: str) -> tuple[int, int]:
+    rng = random.Random()
     x = _X()
     try:
         windows = _visible_windows(x, pid)
@@ -232,13 +305,14 @@ def _click(pid: int, offset: tuple[int, int], expect_title: str) -> tuple[int, i
             raise ClickRefused(
                 f"the point {offset[0]},{offset[1]} is outside the {width}x{height} window"
             )
-        px, py = left + offset[0], top + offset[1]
-        # A short glide to the point, then the press: the sequence that was measured.
-        for step in range(1, 9):
-            x.move(px - 80 + 10 * step, py - 40 + 5 * step)
-            time.sleep(0.03)
-        time.sleep(0.15)
-        over = x.under_pointer()
+        px, py = _aim((left + offset[0], top + offset[1]), rng)
+        time.sleep(rng.uniform(0.0, 0.8))  # not on the caller's second
+        here_x, here_y, _over = x.pointer()
+        for move_x, move_y, pause in _path((here_x, here_y), (px, py), rng):
+            x.move(move_x, move_y)
+            time.sleep(pause)
+        time.sleep(rng.uniform(0.12, 0.35))
+        _x, _y, over = x.pointer()
         if over not in x.ancestors(window):
             raise ClickRefused(
                 f"another window lies over the point {px},{py}: {_owner(x, over)}; "
@@ -246,7 +320,7 @@ def _click(pid: int, offset: tuple[int, int], expect_title: str) -> tuple[int, i
             )
         require_title()
         x.button(True)
-        time.sleep(0.08)
+        time.sleep(rng.uniform(0.06, 0.14))
         x.button(False)
         return px, py
     finally:

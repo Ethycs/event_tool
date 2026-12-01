@@ -161,7 +161,7 @@ def test_a_source_whose_check_is_clicked_has_its_own_method_and_a_line_per_click
     def load(endpoint, url, wait_s, on_check=None):
         asked.append((url, on_check is not None))
         if on_check is not None:
-            for second in range(1, 8):  # a check that is up for seven reads
+            for second in range(1, 13):  # a check that is up for twelve reads
                 on_check(second, "Just a moment...")
         return True, "a page"
 
@@ -180,7 +180,7 @@ def test_a_source_whose_check_is_clicked_has_its_own_method_and_a_line_per_click
     ])
 
     assert asked == [("https://erobay.example/", True), ("https://venue.example/", False)]
-    assert pressed == [(4242, (48, 423), "Just a moment...")]  # once, at its second
+    assert pressed == [(4242, (48, 423), "Just a moment...")]  # once in twelve seconds
     lines = [json.loads(line) for line in web_access_log.LOG_FILE.read_text().splitlines()]
     assert [(line["source"], line["method"], line["event"]) for line in lines] == [
         ("erobay", "native:open-browser+click", "click"),
@@ -196,7 +196,8 @@ def test_a_click_that_cannot_be_made_is_logged_and_does_not_end_the_wait(harness
     from event_harvester.sources import native_pointer, native_window, web_access_log
 
     def load(endpoint, url, wait_s, on_check=None):
-        on_check(6, "Just a moment...")
+        for second in range(1, 13):
+            on_check(second, "Just a moment...")
         return False, "Just a moment..."
 
     def refuse(pid, offset, expect_title):

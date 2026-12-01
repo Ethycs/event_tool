@@ -254,6 +254,30 @@ def test_the_check_callback_hears_only_reads_that_show_a_check(devtools):
     assert heard == [(n, "Just a moment...") for n in (1, 2, 3, 4)]
 
 
+def test_a_box_is_pressed_once_early_and_once_more_if_the_check_stays_up(monkeypatch):
+    """Never before the sixth second (the box is not there yet, and six is what
+    passed), and never more than twice: a check still up after that is left."""
+    from event_harvester.sources import native_pointer, native_window
+
+    monkeypatch.setattr(native_window, "browser_pid", lambda port: 4242)
+    monkeypatch.setattr(native_pointer, "click", lambda pid, offset, title: (292, 443))
+    route = {"cdp_endpoint": "http://127.0.0.1:9222"}
+    firsts = set()
+    for _ in range(60):
+        seen: list[str] = []
+        on_check = uc_browser.check_clicker(route, [48, 423], seen.append)
+        for second in range(1, 121):
+            on_check(second, "Just a moment...")
+        seconds = [int(d.split("up ")[1].split("s:")[0]) for d in seen]
+        assert len(seconds) == 2
+        low, high = uc_browser.CHECK_CLICK_FIRST_S
+        assert low <= seconds[0] <= high
+        gap_low, gap_high = uc_browser.CHECK_CLICK_AGAIN_AFTER_S
+        assert gap_low <= seconds[1] - seconds[0] <= gap_high
+        firsts.add(seconds[0])
+    assert len(firsts) > 1  # not the same second every time
+
+
 def test_a_configured_service_window_wins_and_nothing_else_is_tried(monkeypatch):
     """Once the service owns the native profile, a caller that fell back to
     the open port or to launching would start a second browser on it."""
