@@ -128,3 +128,21 @@ class TestTheCacheSurvives:
         with caplog.at_level(logging.ERROR, logger="event_harvester.mcp"):
             self._save([], 814)
         assert any("Refusing to overwrite" in r.message for r in caplog.records)
+
+
+class TestAPartialOutageIsSaid:
+    """From 2026-11-27 to 2026-12-07 every nightly run ended ``ok`` while the
+    model refused every batch: calendars and feeds still produced events, so
+    neither the empty-run guard nor anybody reading the result noticed."""
+
+    def test_unanswered_messages_are_a_warning_on_the_run(self):
+        from event_harvester.servers.mcp_server import _llm_outage_warning
+
+        said = _llm_outage_warning({"classifier": 3197, "reranker": 1405, "llm_errors": 719})
+        assert said is not None and "719" in said
+
+    def test_a_run_that_reached_the_model_says_nothing(self):
+        from event_harvester.servers.mcp_server import _llm_outage_warning
+
+        assert _llm_outage_warning({"classifier": 3197, "llm_no_events": 11}) is None
+        assert _llm_outage_warning({}) is None

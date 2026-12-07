@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from event_harvester.llm import reasoning_effort_for
 from event_harvester.observability.tracing import traced
 from event_harvester.pipeline.analysis import (
     _EVENT_EXTRACTION_PROMPT,
@@ -229,10 +230,9 @@ def _call(model: str, prompt: str, *, api_base: str | None, api_key: str | None,
         kwargs["api_base"] = api_base
     if api_key:
         kwargs["api_key"] = api_key
-    if "gpt-5.4" in model:
-        kwargs["reasoning_effort"] = "none"
-    elif any(tag in model for tag in ("gpt-5", "o1-", "o3-")):
-        kwargs["reasoning_effort"] = "minimal"
+    effort = reasoning_effort_for(model)
+    if effort is not None:
+        kwargs["reasoning_effort"] = effort
 
     resp = completion(**kwargs)
     return (resp.choices[0].message.content or ""), getattr(resp, "usage", None)

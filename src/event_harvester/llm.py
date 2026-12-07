@@ -199,6 +199,31 @@ _KNOWN_PROVIDERS = (
     "gemini/", "groq/", "together_ai/", "hosted_vllm/", "mistral/", "cohere/",
 )
 
+#: Models that take ``reasoning_effort="none"`` and reject ``"minimal"``.
+_NO_REASONING_MODELS = ("gpt-5.4", "gpt-5.6")
+
+
+def reasoning_effort_for(model: str) -> str | None:
+    """The least reasoning ``model`` accepts, or ``None`` to send nothing.
+
+    Event extraction does not need chain-of-thought, so reasoning models are
+    asked for as little as they allow. What they allow differs by model, and a
+    value a model does not know is a 400, not a default.
+
+    Measured 2026-12-07 against ``codex_sdk/gpt-5.6-luna`` and
+    ``codex_sdk/gpt-5.6-sol``: ``"minimal"`` is refused ("Supported values
+    are: 'none', 'low', 'medium', 'high', 'xhigh', and 'max'") and ``"none"``
+    is accepted. Both had been sent ``"minimal"`` since they were configured
+    and took it until 2026-11-27; the first refusal is at 08:15 UTC that day.
+    From then to 2026-12-07 each nightly harvest lost 580 to 740 messages to
+    it (all 144 batches on 12-07), primary and fallback alike.
+    """
+    if any(tag in model for tag in _NO_REASONING_MODELS):
+        return "none"
+    if any(tag in model for tag in ("gpt-5", "o1-", "o3-")):
+        return "minimal"
+    return None
+
 
 def _routed_model(cfg: LLMConfig) -> str:
     """The model string litellm needs to reach `cfg.api_base`.
@@ -254,13 +279,9 @@ def _complete_litellm(
     if response_format:
         kwargs["response_format"] = response_format
 
-    # Minimize reasoning for reasoning models —
-    # event extraction is a simple task that doesn't need chain-of-thought.
-    # GPT-5.4 supports "none"; GPT-5 supports "minimal"; others may vary.
-    if "gpt-5.4" in model:
-        kwargs["reasoning_effort"] = "none"
-    elif any(tag in model for tag in ("gpt-5", "o1-", "o3-")):
-        kwargs["reasoning_effort"] = "minimal"
+    effort = reasoning_effort_for(model)
+    if effort is not None:
+        kwargs["reasoning_effort"] = effort
 
     set_span_attrs(**{
         "llm.litellm_model": model,

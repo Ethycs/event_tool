@@ -156,3 +156,28 @@ class TestConfigWiring:
 
     def test_ssl_verification_is_on_unless_turned_off(self):
         assert LLMConfig().verify_ssl is True
+
+
+class TestReasoningEffort:
+    """A value a model does not know is a 400 on every call, not a default."""
+
+    @pytest.mark.parametrize("model", [
+        "openai/codex_sdk/gpt-5.6-luna",  # the configured primary, as routed
+        "codex_sdk/gpt-5.6-sol",          # the configured fallback
+        "openai/gpt-5.4-mini-2026-03-17",
+    ])
+    def test_models_that_refuse_minimal_are_sent_none(self, model):
+        from event_harvester.llm import reasoning_effort_for
+
+        assert reasoning_effort_for(model) == "none"
+
+    def test_other_reasoning_models_are_asked_for_the_least(self):
+        from event_harvester.llm import reasoning_effort_for
+
+        assert reasoning_effort_for("gpt-5-mini") == "minimal"
+        assert reasoning_effort_for("o3-mini") == "minimal"
+
+    def test_a_model_that_does_not_reason_is_sent_nothing(self):
+        from event_harvester.llm import reasoning_effort_for
+
+        assert reasoning_effort_for("hosted_vllm/qwen3-8b") is None

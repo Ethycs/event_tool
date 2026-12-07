@@ -53,15 +53,17 @@ The `_resolve_vision_model` docstring says `vision_model` "may not exist on `LLM
 
 ### Reasoning-effort tuning (chat only)
 
-`_complete_litellm` (`llm.py:80`) adds `reasoning_effort` based on substring match on the model string:
+`_complete_litellm` adds `reasoning_effort` from `llm.reasoning_effort_for(model)`, a substring match on the model string (the extraction eval, `training/eval_extraction.py`, uses the same function):
 
 | Model contains | `reasoning_effort` |
 | --- | --- |
-| `"gpt-5.4"` | `"none"` |
+| `"gpt-5.4"` or `"gpt-5.6"` | `"none"` |
 | `"gpt-5"`, `"o1-"`, or `"o3-"` (and not caught by the branch above) | `"minimal"` |
 | anything else | not set |
 
-Comment in the code: "GPT-5.4 supports `none`; GPT-5 supports `minimal`; others may vary" — `unverified` beyond that comment.
+**Measured 2026-12-07**, one request each through the configured endpoint: `codex_sdk/gpt-5.6-luna` and `codex_sdk/gpt-5.6-sol` (the primary and its fallback on `smallblackbox`) refuse `"minimal"` with HTTP 400, "Supported values are: 'none', 'low', 'medium', 'high', 'xhigh', and 'max'", and accept `"none"`, `"low"` and no value at all. `unverified`: what `gpt-5.4` and plain `gpt-5` accept; those two rows are still the code's comment.
+
+**The outage this caused (2026-11-27 to 2026-12-07).** Both models were sent `"minimal"` (the `"gpt-5"` row) and took it until 2026-11-27; the first refusal in the harvest's log is at 08:15:29 UTC that day. What changed upstream that morning was not established from this host. From then every nightly harvest lost its model-extracted events: `llm_errors` 595, 608, 583, 592, 633, 702, 717, 739, 706, 719 messages on the ten runs that finished (none before 11-27), all 144 batches on 12-07, primary and fallback alike since both are `gpt-5.6`. Each run still ended `ok`, because sources that need no model (calendars, feeds) went on producing events, so the empty-run guard never fired and the site kept refreshing: 766 events on 11-27, 560 on 12-07. Nothing told anyone. Since 2026-12-07 a run with any unanswered message carries a warning in its result (`mcp_server._llm_outage_warning`). `not implemented`: the warning reaching the site's page or `/healthz`, or any alert.
 
 ### Retry/timeout behavior — there mostly isn't any
 

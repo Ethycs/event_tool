@@ -334,6 +334,24 @@ def _accumulate_events(
     return merged
 
 
+def _llm_outage_warning(rejects: dict[str, int]) -> str | None:
+    """What to tell the operator when part of a run never reached the model.
+
+    A run in which the model answered nothing still ends ``ok`` when sources
+    that need no model (calendars, feeds) produced events, and it is then
+    indistinguishable from a good one unless somebody reads the reject
+    counts. From 2026-11-27 to 2026-12-07 nobody did: every nightly run
+    finished ``ok`` with 580 to 740 messages unanswered.
+    """
+    lost = rejects.get("llm_errors") or 0
+    if not lost:
+        return None
+    return (
+        f"LLM: {lost} message(s) never got an answer from the model, so any events in "
+        "them are missing from this run. The model's own error is in the service log."
+    )
+
+
 def _save_latest_events(
     events: list[dict[str, Any]],
     *,
@@ -543,6 +561,9 @@ async def run_event_pipeline(
         "analysis_skipped": False,
         "rejects": {key: len(value) for key, value in result.rejects.items()},
     }
+    outage = _llm_outage_warning(stats["rejects"])
+    if outage:
+        warnings.append(outage)
     _save_latest_events(
         visible_events, stats=stats, source_counts=source_counts, links=result.links,
     )
