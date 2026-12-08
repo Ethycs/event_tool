@@ -15,7 +15,10 @@
     "url": "https://business.sfchamber.com/events/calendar",
     "name": "sfchamber",
     "mode": "calendar",
-    "scroll_seconds": 5
+    "scroll_seconds": 5,
+    "native_chrome": true,
+    "bot_check_wait_s": 120,
+    "bot_check_find": {"box": "checkbox", "beside": "logo"}
   },
   {
     "url": "https://erobay.com/calendar/Calcium40.pl?Op=ShowIt&CalendarName=Community",
@@ -26,7 +29,8 @@
     "scroll_seconds": 5,
     "bot_check_wait_s": 120,
     "keep_page_open": true,
-    "bot_check_click": [48, 423]
+    "bot_check_click": [48, 423],
+    "bot_check_find": {"box": "checkbox", "beside": "logo"}
   },
   {
     "url": "https://www.instagram.com/",

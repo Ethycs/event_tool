@@ -1,0 +1,19 @@
+# User unit for the SAM locator. Install:
+#   cp services/locator/sam-locator.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now sam-locator
+[Unit]
+Description=SAM locator: a phrase to boxes on an image (127.0.0.1:4012)
+
+[Service]
+WorkingDirectory=%h/event_tool/services/locator
+# The checkpoint is mobile_automate's download; it is read, never written.
+Environment=SAM_LOCATOR_CHECKPOINT=%h/mobile_automate/artifacts/sam3.1/checkpoints/sam3.1_multiplex.pt
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/.pixi/bin/pixi run --frozen --manifest-path %h/event_tool/services/locator/pixi.toml python locator.py --port 4012
+Restart=on-failure
+RestartSec=5
+# It shares the workstation with a desktop and a harvest.
+Nice=10
+
+[Install]
+WantedBy=default.target

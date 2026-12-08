@@ -189,12 +189,16 @@ def _log_access(name: str, state: str, detail: str, method: str, *,
 def _method(group: _Group, src: dict) -> str:
     """The access method ``src`` is reached by in ``group``.
 
-    A source whose bot check this program clicks (``bot_check_click``) is
-    reached by a method of its own, ``<route>+click``: how a check was passed
-    is part of the method, and a state reached by one method says nothing
-    about another. Only the routes that load a page unattached can click.
+    A source whose bot check this program clicks (``bot_check_click``, a
+    measured position; ``bot_check_find``, found by looking) is reached by a
+    method of its own, ``<route>+click``: how a check was passed is part of
+    the method, and a state reached by one method says nothing about another.
+    How the press was aimed is in each ``click`` line of the access log, not
+    in the method: the press is the same. Only the routes that load a page
+    unattached can click.
     """
-    if src.get("bot_check_click") and group.method.startswith(("service:", "native:")):
+    clicks = src.get("bot_check_click") or src.get("bot_check_find")
+    if clicks and group.method.startswith(("service:", "native:")):
         return f"{group.method}+click"
     return group.method
 
@@ -684,9 +688,9 @@ def fetch_web_sources(
         attached attempt cleared one once in seven measured runs. A page that
         never rendered is `deviated`, not blocked: nothing says a check was up.
 
-        A source with ``bot_check_click`` has its check's box clicked while it
-        waits (`uc_browser.check_clicker`), and every press or refusal is
-        written to the access log under ``method``.
+        A source with ``bot_check_click`` or ``bot_check_find`` has its
+        check's box clicked while it waits (`uc_browser.check_clicker`), and
+        every press or refusal is written to the access log under ``method``.
         """
         from event_harvester.sources.uc_browser import (
             WebBrowser,
@@ -697,10 +701,10 @@ def fetch_web_sources(
 
         wait_s = int(src.get("bot_check_wait_s", BOT_CHECK_WAIT_S))
         on_check = None
-        if src.get("bot_check_click"):
+        if src.get("bot_check_click") or src.get("bot_check_find"):
             on_check = check_clicker(
-                uc_kwargs, src["bot_check_click"],
-                partial(_log_click, src.get("name", src["url"]), method),
+                uc_kwargs, partial(_log_click, src.get("name", src["url"]), method),
+                offset=src.get("bot_check_click"), find=src.get("bot_check_find"),
             )
         through, title = prepare_native(
             uc_kwargs, src["url"], wait_s, keep=bool(src.get("keep_page_open")),

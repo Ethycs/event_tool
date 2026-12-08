@@ -13,8 +13,10 @@ So the click cannot be made by anything in the page, and can be made from
 here. :func:`click` moves the pointer to a point given as an offset from the
 top-left of the browser's window and presses once.
 
-It is aimed by position, so it is refused, with the reason, unless all of
-these hold at the moment of the press:
+The point comes from the caller: a position measured by hand, or one found on
+a picture of the window that :func:`grab` takes (``check_locator`` does the
+finding). Either way the press is aimed by position, so it is refused, with
+the reason, unless all of these hold at the moment of the press:
 
 * the browser has exactly one window on screen (with two there is no telling
   which holds the page);
@@ -67,27 +69,45 @@ class ClickRefused(RuntimeError):
     """The click was not made. The message is the reason."""
 
 
-def click(pid: int, offset: tuple[int, int], expect_title: str) -> tuple[int, int]:
-    """Click once at ``offset`` from the top-left of ``pid``'s window.
-
-    Returns the point on the screen that was pressed. Raises
-    :class:`ClickRefused` when the press was not made.
-    """
+def _child(*args: str) -> dict:
+    """Run one X operation in a child process; its result, or :class:`ClickRefused`."""
     done = subprocess.run(  # noqa: S603 — our own module, fixed arguments
-        [sys.executable, "-m", __name__, str(pid), str(offset[0]), str(offset[1]), expect_title],
+        [sys.executable, "-m", __name__, *args],
         capture_output=True, text=True, timeout=_CHILD_TIMEOUT_S, check=False,
     )
     try:
         result = json.loads(done.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         raise ClickRefused(
-            f"the click helper gave no result (exit {done.returncode}): "
+            f"the pointer helper gave no result (exit {done.returncode}): "
             f"{done.stderr.strip()[-200:]}"
         ) from None
-    if not result.get("clicked"):
+    if not result.get("ok"):
         raise ClickRefused(str(result.get("reason") or "no reason given"))
-    x, y = result["point"]
+    return result
+
+
+def click(pid: int, offset: tuple[int, int], expect_title: str) -> tuple[int, int]:
+    """Click once at ``offset`` from the top-left of ``pid``'s window.
+
+    Returns the point on the screen that was pressed. Raises
+    :class:`ClickRefused` when the press was not made.
+    """
+    x, y = _child("click", str(pid), str(offset[0]), str(offset[1]), expect_title)["point"]
     return int(x), int(y)
+
+
+def grab(pid: int, expect_title: str, path: str) -> tuple[int, int]:
+    """Save what the screen shows where ``pid``'s window is, as a PNG at ``path``.
+
+    Returns the picture's ``(width, height)``; a point in it is an offset
+    :func:`click` takes. For a caller that finds the thing to press by
+    looking. The same window and title rules as a click apply. What is saved
+    is the screen, so a window lying over this one is in the picture; whether
+    the chosen point is covered is still decided by :func:`click`.
+    """
+    width, height = _child("grab", str(pid), expect_title, path)["size"]
+    return int(width), int(height)
 
 
 # ── child process ────────────────────────────────────────────────────────────
@@ -280,26 +300,49 @@ def _path(
     return points
 
 
+def _the_window(x: _X, pid: int, expect_title: str):
+    """``(window, require_title)`` for the one window ``pid`` has on screen."""
+    windows = _visible_windows(x, pid)
+    if len(windows) != 1:
+        raise ClickRefused(
+            f"the browser has {len(windows)} windows on screen, so which one holds "
+            "the page cannot be told"
+        )
+    window = windows[0]
+
+    def require_title() -> None:
+        title = x.text(window, "_NET_WM_NAME")
+        if expect_title not in title:
+            raise ClickRefused(
+                f"the browser's window shows {title[:60]!r}, not {expect_title[:40]!r}"
+            )
+
+    require_title()
+    return window, require_title
+
+
+def _grab(pid: int, expect_title: str, path: str) -> tuple[int, int]:
+    from PIL import ImageGrab
+
+    x = _X()
+    try:
+        window, require_title = _the_window(x, pid, expect_title)
+        left, top, width, height = x.rect(window)
+        if left < 0 or top < 0:
+            raise ClickRefused(f"the browser's window starts off the screen, at {left},{top}")
+        image = ImageGrab.grab(bbox=(left, top, left + width, top + height))
+        require_title()  # the page did not change under the picture
+        image.save(path, "PNG")
+        return image.size
+    finally:
+        x.close()
+
+
 def _click(pid: int, offset: tuple[int, int], expect_title: str) -> tuple[int, int]:
     rng = random.Random()
     x = _X()
     try:
-        windows = _visible_windows(x, pid)
-        if len(windows) != 1:
-            raise ClickRefused(
-                f"the browser has {len(windows)} windows on screen, so which one holds "
-                "the page cannot be told"
-            )
-        window = windows[0]
-
-        def require_title() -> None:
-            title = x.text(window, "_NET_WM_NAME")
-            if expect_title not in title:
-                raise ClickRefused(
-                    f"the browser's window shows {title[:60]!r}, not {expect_title[:40]!r}"
-                )
-
-        require_title()
+        window, require_title = _the_window(x, pid, expect_title)
         left, top, width, height = x.rect(window)
         if not (0 <= offset[0] < width and 0 <= offset[1] < height):
             raise ClickRefused(
@@ -329,13 +372,18 @@ def _click(pid: int, offset: tuple[int, int], expect_title: str) -> tuple[int, i
 
 def _main(argv: list[str]) -> int:
     try:
-        pid, ox, oy, expect_title = int(argv[0]), int(argv[1]), int(argv[2]), argv[3]
-        px, py = _click(pid, (ox, oy), expect_title)
-        result = {"clicked": True, "point": [px, py]}
+        if argv[0] == "click":
+            px, py = _click(int(argv[1]), (int(argv[2]), int(argv[3])), argv[4])
+            result = {"ok": True, "point": [px, py]}
+        elif argv[0] == "grab":
+            width, height = _grab(int(argv[1]), argv[2], argv[3])
+            result = {"ok": True, "size": [width, height]}
+        else:
+            raise ClickRefused(f"unknown operation {argv[0]!r}")
     except ClickRefused as e:
-        result = {"clicked": False, "reason": str(e)}
+        result = {"ok": False, "reason": str(e)}
     except Exception as e:  # noqa: BLE001 — the parent reads a reason, not a traceback
-        result = {"clicked": False, "reason": f"{type(e).__name__}: {e}"}
+        result = {"ok": False, "reason": f"{type(e).__name__}: {e}"}
     print(json.dumps(result))
     return 0
 

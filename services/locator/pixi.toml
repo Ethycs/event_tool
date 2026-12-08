@@ -1,0 +1,33 @@
+# The SAM locator's own environment. Separate from event_tool's: it carries
+# PyTorch with CUDA and Meta's SAM 3 package, which the harvest does not need.
+# Versions follow mobile_automate's environments/sam3, where this model was
+# first run on this workstation.
+[workspace]
+name = "event-tool-locator"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.12.*"
+# pycocotools builds from source.
+cxx-compiler = "*"
+
+[pypi-dependencies]
+# CUDA 12.6 is the last line that supports the workstation's Pascal GPU (GTX 1070).
+torch = { version = "==2.7.1+cu126", index = "https://download.pytorch.org/whl/cu126" }
+torchvision = { version = "==0.22.1+cu126", index = "https://download.pytorch.org/whl/cu126" }
+sam3 = { git = "https://github.com/facebookresearch/sam3.git", rev = "31cb7e624e4fe95301b1be1d4e809111593d2e45" }
+# Imported by upstream's model builder beyond what its package declares.
+einops = "*"
+psutil = "*"
+scipy = "*"
+pycocotools = "*"
+opencv-python-headless = "==4.11.0.86"
+hydra-core = ">=1.3.2"
+numpy = "==1.26.*"
+# The upstream builder imports pkg_resources.
+setuptools = "<81"
+pillow = "*"
+
+[tasks]
+serve = "python locator.py"

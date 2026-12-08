@@ -265,7 +265,7 @@ def test_a_box_is_pressed_once_early_and_once_more_if_the_check_stays_up(monkeyp
     firsts = set()
     for _ in range(60):
         seen: list[str] = []
-        on_check = uc_browser.check_clicker(route, [48, 423], seen.append)
+        on_check = uc_browser.check_clicker(route, seen.append, offset=[48, 423])
         for second in range(1, 121):
             on_check(second, "Just a moment...")
         seconds = [int(d.split("up ")[1].split("s:")[0]) for d in seen]
@@ -276,6 +276,62 @@ def test_a_box_is_pressed_once_early_and_once_more_if_the_check_stays_up(monkeyp
         assert gap_low <= seconds[1] - seconds[0] <= gap_high
         firsts.add(seconds[0])
     assert len(firsts) > 1  # not the same second every time
+
+
+def _press_at_every_read(monkeypatch, *, look, **aim) -> tuple[list, list]:
+    """One wait with a check up until the first press is due: ``(presses, reports)``."""
+    from event_harvester.sources import native_pointer, native_window
+
+    presses: list = []
+    reports: list[str] = []
+    monkeypatch.setattr(native_window, "browser_pid", lambda port: 4242)
+    monkeypatch.setattr(uc_browser, "_look", look)
+    monkeypatch.setattr(
+        native_pointer, "click",
+        lambda pid, offset, title: presses.append(offset) or (244 + offset[0], 20 + offset[1]),
+    )
+    on_check = uc_browser.check_clicker(
+        {"cdp_endpoint": "http://127.0.0.1:9222"}, reports.append, **aim,
+    )
+    for second in range(1, uc_browser.CHECK_CLICK_FIRST_S[1] + 1):
+        on_check(second, "Just a moment...")
+    return presses, reports
+
+
+def test_a_box_found_by_looking_is_pressed_where_it_was_found(monkeypatch):
+    """A measured position goes stale when the page's layout moves; the look
+    does not, so it is preferred when both are given."""
+    presses, reports = _press_at_every_read(
+        monkeypatch, look=lambda pid, title, find: ((49, 424), "checkbox 0.85 beside logo 0.56"),
+        find={"box": "checkbox", "beside": "logo"}, offset=[48, 423],
+    )
+
+    assert presses == [(49, 424)]
+    assert "293,444" in reports[0] and "found by looking: checkbox 0.85" in reports[0]
+
+
+def test_a_failed_look_falls_back_to_the_measured_position_and_says_so(monkeypatch):
+    def look(pid, title, find):
+        raise RuntimeError("the locator at http://127.0.0.1:4012 did not answer")
+
+    presses, reports = _press_at_every_read(
+        monkeypatch, look=look, find={"box": "checkbox"}, offset=[48, 423],
+    )
+
+    assert presses == [(48, 423)]
+    assert "measured position; not found by looking" in reports[0]
+    assert "did not answer" in reports[0]
+
+
+def test_a_failed_look_with_no_measured_position_presses_nothing(monkeypatch):
+    """A press aimed at a guess is worse than no press."""
+    def look(pid, title, find):
+        raise RuntimeError("3 checkbox with a logo to its right on the window")
+
+    presses, reports = _press_at_every_read(monkeypatch, look=look, find={"box": "checkbox"})
+
+    assert presses == []
+    assert "not clicked" in reports[0] and "3 checkbox" in reports[0]
 
 
 def test_a_configured_service_window_wins_and_nothing_else_is_tried(monkeypatch):

@@ -284,6 +284,11 @@ class WebConfig:
     # Each is a different access method and is logged separately.
     uc_service: str = ""
     uc_native_window: str = ""
+    # The SAM locator (EH_LOCATOR_URL, e.g. http://127.0.0.1:4012): a local
+    # service that says where on a picture a named thing is. Used to find the
+    # box a bot check wants pressed, for a source with `bot_check_find`.
+    # Unset: such a source falls back to its measured position, if it has one.
+    locator: str = ""
 
 
 @dataclass
@@ -566,6 +571,7 @@ def load_config() -> AppConfig:
             debug_screenshots=os.getenv("WEB_DEBUG_SCREENSHOTS", "").lower() in ("1", "true", "yes"),
             uc_service=os.getenv("EH_UC_SERVICE_URL", "").strip(),
             uc_native_window=os.getenv("WEB_UC_NATIVE_WINDOW", "").strip(),
+            locator=os.getenv("EH_LOCATOR_URL", "").strip(),
         ),
         caps=CapConfig(
             # -1 = unlimited. Set a CAP_* env var to put a ceiling back

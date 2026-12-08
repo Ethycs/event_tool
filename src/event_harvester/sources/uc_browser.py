@@ -127,15 +127,39 @@ CHECK_CLICK_FIRST_S = (6, 10)
 CHECK_CLICK_AGAIN_AFTER_S = (15, 22)
 
 
-def check_clicker(uc_kwargs: dict, offset, report):
+def _look(pid: int, title: str, find) -> tuple[tuple[int, int], str]:
+    """Where the box ``find`` describes is in the browser's window, by a picture of it.
+
+    ``(offset from the window's top-left, what was found)``. The picture is of
+    the screen where the window is, taken and thrown away here; the locator
+    service says where things are and :mod:`check_locator` picks the box.
+    """
+    import tempfile
+
+    from event_harvester.sources import check_locator, native_pointer
+
+    with tempfile.TemporaryDirectory(prefix="eh-check-") as folder:
+        picture = os.path.join(folder, "window.png")
+        native_pointer.grab(pid, title, picture)
+        return check_locator.locate(picture, find)
+
+
+def check_clicker(uc_kwargs: dict, report, *, offset=None, find=None):
     """An ``on_check`` that clicks a bot check's box in the native browser.
 
-    ``offset`` is the box's position from the top-left of the browser's
-    window (a source's ``bot_check_click``). The press comes from the X
-    server, not from the page (:mod:`native_pointer` says why and when it
-    refuses). ``report(detail)`` is told of every press and every refusal;
-    neither ends the wait, which goes on reading the title either way. The
-    seconds at which it presses are drawn once, here, for this one wait.
+    Where the box is comes from the source: ``find`` (its ``bot_check_find``)
+    has it looked for on a picture of the window (:func:`_look`); ``offset``
+    (its ``bot_check_click``) is a position measured by hand, from the
+    top-left of the browser's window. With both, the look is tried first and
+    the measured position is used when the look fails, and the report says
+    which it was and why. With only ``find``, a failed look is no press.
+
+    The press comes from the X server, not from the page
+    (:mod:`native_pointer` says why and when it refuses). ``report(detail)``
+    is told of every press and every refusal; neither ends the wait, which
+    goes on reading the title either way. The seconds at which it presses are
+    drawn once, here, for this one wait; they count reads of the title, so a
+    look that takes half a minute delays the press and not the count.
     """
     from event_harvester.sources import native_pointer
     from event_harvester.sources.native_window import browser_pid, debug_port
@@ -151,8 +175,19 @@ def check_clicker(uc_kwargs: dict, offset, report):
             pid = browser_pid(port) if port else None
             if pid is None:
                 raise native_pointer.ClickRefused("the native browser's process was not found")
-            x, y = native_pointer.click(pid, (int(offset[0]), int(offset[1])), title)
-            report(f"bot check up {seconds}s: clicked its box at {x},{y} on the screen")
+            aim, how = None, "at its measured position"
+            if find:
+                try:
+                    aim, found = _look(pid, title, find)
+                    how = f"found by looking: {found}"
+                except Exception as e:  # noqa: BLE001 — the measured position is the fallback
+                    if offset is None:
+                        raise
+                    how = f"at its measured position; not found by looking: {e}"
+            if aim is None:
+                aim = (int(offset[0]), int(offset[1]))
+            x, y = native_pointer.click(pid, aim, title)
+            report(f"bot check up {seconds}s: clicked its box at {x},{y} on the screen ({how})")
         except Exception as e:  # noqa: BLE001 — reported; the wait goes on
             report(f"bot check up {seconds}s: its box was not clicked: {e}")
 
