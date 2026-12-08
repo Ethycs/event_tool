@@ -260,6 +260,20 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now event-harvester event-harvester-gateway
 ```
 
+#### The units are restarted by the deployment and by nothing else
+
+Their lifecycle is managed from `central-dev` (the owner's rule, 2026-12-08). On Ubuntu that has to be told to `needrestart`, which otherwise restarts any service using a library that an unattended upgrade just replaced. Install with the units:
+
+`/etc/needrestart/conf.d/50-event-harvester.conf`
+
+```perl
+# The event-harvester units are restarted by their deployment (central-dev),
+# never by a package upgrade: a restart mid-harvest loses that night's run.
+$nrconf{override_rc}{qr(^event-harvester)} = 0;
+```
+
+**Why, measured on `smallblackbox`** (the units there are `event-harvester-mcp.service` and `event-harvester-site.service`, written by `pipelines/smallblackbox/event_tool.py`; needrestart 3.11): `apt-daily-upgrade.timer` fires at 06:00 UTC plus up to 60 minutes, every day, and the harvest runs 05:58 to about 06:40. On 2026-12-02 the upgrade ran at 06:31:15 and `event-harvester-mcp` was stopped and started with `fwupd`, `packagekit`, `ModemManager` and `polkit`; the harvest in progress ended "interrupted by restart" and the site kept the previous day's page. On 2026-12-05 it was restarted again at 06:42, three minutes after that night's harvest had finished. `not implemented` on `smallblackbox` as of 2026-12-08: `/etc/needrestart/conf.d/` holds only its README, and the file needs root. What the exemption costs: after a security upgrade the units go on running the old library until the next deployment restarts them, so that restart becomes the deployment's to schedule.
+
 > Optional units, same pattern: the Flet control UI
 > (`event-harvester serve`, port 8550) and the poller (`event-harvester watch`).
 
